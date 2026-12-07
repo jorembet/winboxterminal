@@ -4,8 +4,9 @@ use clap::Parser;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::terminal::{self, disable_raw_mode, enable_raw_mode};
 use serde_json::json;
-use std::io::{self, Write};
-use std::sync::mpsc;
+use std::io::{self, IsTerminal, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use wbterm::{exec_command, WinboxTerminalClient};
 
 #[derive(Parser, Debug)]
@@ -116,6 +117,63 @@ fn terminal_size() -> (u32, u32) {
     }
 }
 
+fn prompt_line(prompt: &str) -> io::Result<String> {
+    eprint!("{prompt}");
+    io::stderr().flush()?;
+    let mut input = String::new();
+    let n = io::stdin().read_line(&mut input)?;
+    if n == 0 {
+        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "EOF"));
+    }
+    Ok(input.trim().to_string())
+}
+
+fn pause_before_exit() {
+    eprint!("\nTekan Enter untuk keluar...");
+    let _ = io::stderr().flush();
+    let mut dummy = String::new();
+    let _ = io::stdin().read_line(&mut dummy);
+}
+
+fn exit_with_pause(code: i32, pause: bool) -> ! {
+    if pause {
+        pause_before_exit();
+    }
+    std::process::exit(code);
+}
+
+fn prompt_target_interactive(cli_user: Option<String>) -> io::Result<(String, Option<String>)> {
+    eprintln!("=== WinBox M2 Terminal (wbterm) ===");
+    eprintln!("Tekan Ctrl+C untuk batal. Saat terhubung, ketik ~. di awal baris untuk putus.\n");
+
+    let host_input = loop {
+        let val = prompt_line("Host / IP (contoh 192.168.88.1 atau 192.168.88.1:8291): ")?;
+        if !val.is_empty() {
+            break val;
+        }
+        eprintln!("Host tidak boleh kosong.");
+    };
+
+    let has_user_in_target = host_input
+        .rsplit_once('@')
+        .map(|(u, _)| !u.is_empty())
+        .unwrap_or(false);
+
+    let user = if has_user_in_target {
+        cli_user
+    } else {
+        let default_user = cli_user.unwrap_or_else(|| "admin".to_string());
+        let entered = prompt_line(&format!("Username [{default_user}]: "))?;
+        if entered.is_empty() {
+            Some(default_user)
+        } else {
+            Some(entered)
+        }
+    };
+
+    Ok((host_input, user))
+}
+
 fn prompt_password(prompt: &str) -> io::Result<String> {
     eprint!("{prompt}");
     io::stderr().flush()?;
@@ -223,7 +281,7 @@ fn key_event_to_bytes(ev: KeyEvent) -> Option<Vec<u8>> {
 }
 
 #[cfg(unix)]
-fn spawn_input_reader(tx: mpsc::Sender<Vec<u8>>) {
+fn spawn_input_reader(tx: mpsc::Sender<Vec<u8>>, _stop: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
     use std::io::Read;
     std::thread::spawn(move || {
         let mut stdin = io::stdin();
@@ -239,29 +297,36 @@ fn spawn_input_reader(tx: mpsc::Sender<Vec<u8>>) {
                 Err(_) => break,
             }
         }
-    });
+    })
 }
 
 #[cfg(windows)]
-fn spawn_input_reader(tx: mpsc::Sender<Vec<u8>>) {
-    std::thread::spawn(move || loop {
-        match event::read() {
-            Ok(Event::Key(ev)) => {
-                if let Some(bytes) = key_event_to_bytes(ev) {
-                    if tx.send(bytes).is_err() {
-                        break;
+fn spawn_input_reader(tx: mpsc::Sender<Vec<u8>>, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
+    use std::time::Duration;
+    std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            match event::poll(Duration::from_millis(50)) {
+                Ok(true) => match event::read() {
+                    Ok(Event::Key(ev)) => {
+                        if let Some(bytes) = key_event_to_bytes(ev) {
+                            if tx.send(bytes).is_err() {
+                                break;
+                            }
+                        }
                     }
-                }
+                    Ok(Event::Paste(text)) => {
+                        if tx.send(text.into_bytes()).is_err() {
+                            break;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(_) => break,
+                },
+                Ok(false) => {}
+                Err(_) => break,
             }
-            Ok(Event::Paste(text)) => {
-                if tx.send(text.into_bytes()).is_err() {
-                    break;
-                }
-            }
-            Ok(_) => {}
-            Err(_) => break,
         }
-    });
+    })
 }
 
 fn main() {
@@ -276,12 +341,22 @@ fn main() {
         return;
     }
 
-    let Some(target) = cli.target else {
-        eprintln!("Error: isi <TARGET> (mis. admin@192.168.88.1:8291) atau jalankan --serve 127.0.0.1:8788");
-        std::process::exit(2);
+    let (target, cli_user, interactive_launch) = match cli.target {
+        Some(t) => (t, cli.user, false),
+        None if io::stdin().is_terminal() => match prompt_target_interactive(cli.user) {
+            Ok((t, u)) => (t, u, true),
+            Err(e) => {
+                eprintln!("\nDibatalkan: {e}");
+                std::process::exit(1);
+            }
+        },
+        None => {
+            eprintln!("Error: isi <TARGET> (mis. admin@192.168.88.1:8291) atau jalankan --serve 127.0.0.1:8788");
+            std::process::exit(2);
+        }
     };
 
-    let (user, host, port) = match parse_target(&target, cli.user) {
+    let (user, host, port) = match parse_target(&target, cli_user) {
         Ok(v) => v,
         Err(e) => {
             if cli.json {
@@ -289,7 +364,7 @@ fn main() {
             } else {
                 eprintln!("Error: {e}");
             }
-            std::process::exit(2);
+            exit_with_pause(2, interactive_launch);
         }
     };
 
@@ -299,7 +374,7 @@ fn main() {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("Gagal membaca password: {e}");
-                std::process::exit(1);
+                exit_with_pause(1, interactive_launch);
             }
         },
     };
@@ -326,7 +401,7 @@ fn main() {
                 } else {
                     eprintln!("Error: {e}");
                 }
-                std::process::exit(1);
+                exit_with_pause(1, interactive_launch);
             }
         }
         return;
@@ -339,31 +414,32 @@ fn main() {
     let mut client = WinboxTerminalClient::new(&host, port, cli.timeout);
     if let Err(e) = client.connect() {
         eprintln!("Gagal konek ke {host}:{port}: {e}");
-        std::process::exit(1);
+        exit_with_pause(1, interactive_launch);
     }
     if let Err(e) = client.authenticate(&user, &password) {
         eprintln!("Autentikasi WinBox gagal: {e}");
-        std::process::exit(1);
+        exit_with_pause(1, interactive_launch);
     }
     match client.open_terminal(&password, cols, rows) {
         Ok(true) => {}
         Ok(false) => {
             eprintln!("Router menolak pembukaan sesi terminal.");
-            std::process::exit(1);
+            exit_with_pause(1, interactive_launch);
         }
         Err(e) => {
             eprintln!("Gagal membuka terminal: {e}");
-            std::process::exit(1);
+            exit_with_pause(1, interactive_launch);
         }
     }
     if let Err(e) = client.send_ready_signal() {
         eprintln!("Gagal kirim sinyal siap terminal: {e}");
-        std::process::exit(1);
+        exit_with_pause(1, interactive_launch);
     }
 
     let _raw = RawModeGuard::enter();
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
-    spawn_input_reader(tx);
+    let stop_input = Arc::new(AtomicBool::new(false));
+    let _input_handle = spawn_input_reader(tx, Arc::clone(&stop_input));
 
     let mut stdout = io::stdout();
     let mut at_line_start = true;
@@ -404,7 +480,14 @@ fn main() {
         }
     }
 
+    stop_input.store(true, Ordering::Relaxed);
+    #[cfg(windows)]
+    let _ = _input_handle.join();
+
     client.close();
     drop(_raw);
     eprintln!("\r\nKoneksi WinBox terminal ditutup.");
+    if interactive_launch {
+        pause_before_exit();
+    }
 }
