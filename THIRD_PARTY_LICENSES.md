@@ -67,6 +67,7 @@ Binary `wbterm` yang didistribusikan pada repositori ini menyertakan library ope
 | `signal-hook-mio` | `0.2.5` | `MIT OR Apache-2.0` | https://github.com/vorner/signal-hook |
 | `signal-hook-registry` | `1.4.9` | `MIT OR Apache-2.0` | https://github.com/vorner/signal-hook |
 | `smallvec` | `1.16.6` | `MIT OR Apache-2.0` | https://github.com/smallvec/smallvec |
+| `socket2` | `0.5.10` | `MIT OR Apache-2.0` | https://github.com/rust-lang/socket2 |
 | `strsim` | `0.11.1` | `MIT` | https://github.com/rapidfuzz/strsim-rs |
 | `subtle` | `2.6.1` | `BSD-3-Clause` | https://github.com/dalek-cryptography/subtle |
 | `syn` | `2.0.119` | `MIT OR Apache-2.0` | https://github.com/dtolnay/syn |

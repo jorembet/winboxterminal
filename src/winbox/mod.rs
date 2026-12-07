@@ -1,5 +1,7 @@
 pub mod curve;
 pub mod m2;
+pub mod mac_transport;
+pub mod mndp;
 
 use aes::cipher::{block_padding::NoPadding, BlockDecryptMut, BlockEncryptMut, KeyIvInit};
 use hmac::{Hmac, Mac};
@@ -7,7 +9,7 @@ use md5::{Digest as Md5Digest, Md5};
 use num_bigint::BigUint;
 use rand::RngCore;
 use sha1::Sha1;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
@@ -18,16 +20,54 @@ use m2::{
     get_sys_from, get_sys_status, get_sys_to, parse_m2, M2Value, SESSION_ID, SYS_CMD, SYS_FROM,
     SYS_REQID, SYS_REQUEST, SYS_TO,
 };
+use mac_transport::{parse_mac, MacWinboxStream};
 
 type Aes128CbcEnc = cbc::Encryptor<aes::Aes128>;
 type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 type HmacSha1 = Hmac<Sha1>;
 
+enum WinboxTransport {
+    Tcp(TcpStream),
+    Mac(MacWinboxStream),
+}
+
+impl WinboxTransport {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            WinboxTransport::Tcp(s) => s.read(buf),
+            WinboxTransport::Mac(m) => m.read(buf),
+        }
+    }
+
+    fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+        match self {
+            WinboxTransport::Tcp(s) => s.write_all(data),
+            WinboxTransport::Mac(m) => m.write_all(data),
+        }
+    }
+
+    fn set_read_timeout(&mut self, dur: Option<Duration>) {
+        match self {
+            WinboxTransport::Tcp(s) => {
+                let _ = s.set_read_timeout(dur);
+            }
+            WinboxTransport::Mac(m) => m.set_read_timeout(dur),
+        }
+    }
+
+    fn close(&mut self) {
+        if let WinboxTransport::Mac(m) = self {
+            m.close();
+        }
+    }
+}
+
 pub struct WinboxTerminalClient {
     host: String,
     port: u16,
     timeout: Duration,
-    stream: Option<TcpStream>,
+    bind_ip: Option<String>,
+    stream: Option<WinboxTransport>,
     w: WCurve,
 
     send_aes_key: [u8; 16],
@@ -53,6 +93,7 @@ impl WinboxTerminalClient {
             host: host.to_string(),
             port,
             timeout: Duration::from_secs(timeout_secs),
+            bind_ip: None,
             stream: None,
             w: WCurve::new(),
             send_aes_key: [0u8; 16],
@@ -71,7 +112,24 @@ impl WinboxTerminalClient {
         }
     }
 
+    pub fn with_bind_ip(mut self, bind_ip: Option<String>) -> Self {
+        self.bind_ip = bind_ip;
+        self
+    }
+
+    pub fn is_mac_mode(&self) -> bool {
+        parse_mac(&self.host).is_some()
+    }
+
     pub fn connect(&mut self) -> Result<(), String> {
+        if let Some(mac) = parse_mac(&self.host) {
+            let mut m = MacWinboxStream::connect(mac, self.timeout, self.bind_ip.as_deref())?;
+            m.set_read_timeout(Some(self.timeout));
+            m.set_write_timeout(Some(self.timeout));
+            self.stream = Some(WinboxTransport::Mac(m));
+            return Ok(());
+        }
+
         let addr_str = format!("{}:{}", self.host, self.port);
         let addr = addr_str
             .to_socket_addrs()
@@ -83,12 +141,14 @@ impl WinboxTerminalClient {
         let _ = s.set_read_timeout(Some(self.timeout));
         let _ = s.set_write_timeout(Some(self.timeout));
         let _ = s.set_nodelay(true);
-        self.stream = Some(s);
+        self.stream = Some(WinboxTransport::Tcp(s));
         Ok(())
     }
 
     pub fn close(&mut self) {
-        self.stream = None;
+        if let Some(mut s) = self.stream.take() {
+            s.close();
+        }
     }
 
     pub fn authenticate(&mut self, username: &str, password: &str) -> Result<(), String> {
