@@ -85,3 +85,11 @@ println!("{}", res.output.unwrap_or_default());
 ```bash
 ./build-all.sh
 ```
+
+---
+
+## Disclaimer & Lisensi
+- Proyek ini adalah **client independen (unofficial)** dan tidak berafiliasi dengan, didukung oleh, atau disponsori oleh **MikroTik / Mikrotikls SIA**.
+- **MikroTik**, **RouterOS**, dan **WinBox** adalah merek dagang (*trademark*) milik **Mikrotikls SIA**.
+- Source code proyek ini dirilis di bawah **MIT License** (lihat [LICENSE](LICENSE)).
+- Daftar lengkap lisensi library pihak ketiga yang dikompilasi ke dalam binary tersedia di [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
