@@ -1,10 +1,11 @@
 # wbterm — WinBox M2 CLI Terminal, HTTP REST API & Rust Library
 
-Tool lintas-platform (Linux x86_64/ARM64/ARMv6/ARMv7 & Windows x86_64) untuk mengakses terminal MikroTik RouterOS lewat protokol **WinBox M2** (`8291`/custom port) tanpa SSH.
+Tool lintas-platform (Linux x86_64/ARM64/ARM32/ARMv6/ARMv7 & Windows x86_64) untuk mengakses terminal MikroTik RouterOS lewat protokol **WinBox M2** (`8291`/custom port) tanpa SSH.
 
 ## Binary (`dist/`)
 - `wbterm-linux-x86_64` — Linux x86_64
 - `wbterm-linux-arm64` — Linux ARM64 / aarch64 (static musl)
+- `wbterm-linux-arm32` — Linux ARM32 / armhf universal (kompatibel ARMv6 & ARMv7, static musl)
 - `wbterm-linux-armv6` — Linux ARMv6 / armhf (static musl)
 - `wbterm-linux-armv7` — Linux ARMv7 / armhf (static musl)
 - `wbterm-windows-x86_64.exe` — Windows x86_64
