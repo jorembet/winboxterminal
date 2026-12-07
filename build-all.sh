@@ -44,11 +44,12 @@ CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C link-self-contained=no" \
 cargo build --release --target aarch64-unknown-linux-musl --manifest-path "$SCRIPT_DIR/Cargo.toml"
 cp "$SCRIPT_DIR/target/aarch64-unknown-linux-musl/release/wbterm" "$DIST_DIR/wbterm-linux-arm64"
 
-echo "==> [3/5] Linux ARMv6 (armhf static musl)"
+echo "==> [3/5] Linux ARMv6 / ARM32 (armhf static musl)"
 CARGO_TARGET_ARM_UNKNOWN_LINUX_MUSLEABIHF_LINKER=/tmp/zig-armv6-cc \
 CARGO_TARGET_ARM_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS="-C link-self-contained=no" \
 cargo build --release --target arm-unknown-linux-musleabihf --manifest-path "$SCRIPT_DIR/Cargo.toml"
 cp "$SCRIPT_DIR/target/arm-unknown-linux-musleabihf/release/wbterm" "$DIST_DIR/wbterm-linux-armv6"
+cp "$SCRIPT_DIR/target/arm-unknown-linux-musleabihf/release/wbterm" "$DIST_DIR/wbterm-linux-arm32"
 
 echo "==> [4/5] Linux ARMv7 (armhf static musl)"
 CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=/tmp/zig-armv7-cc \
